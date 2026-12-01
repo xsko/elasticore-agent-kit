@@ -4,6 +4,22 @@ The plugin's `version` in `plugins/elasticore/.claude-plugin/plugin.json` pins w
 raise it with every release, or `claude plugin update` finds nothing new. Each version's section
 here becomes the notes of its GitHub release when its tag is pushed ([RELEASING.md](RELEASING.md)).
 
+## Unreleased
+
+- **The shared `blueprint/env.yml` is the model** ([#32](https://github.com/xsko/elasticore-agent-kit/issues/32)).
+  ElastiCORE 3.1 reads `src/main/resources/blueprint/env.yml`, which every domain's `env.yml`
+  inherits. The hook took every file in the blueprint root for one the generator writes, so an edit
+  of it got no note to build and no check at the Stop, and a change that reaches every domain could
+  end unbuilt. Now `blueprint/env.yml` and `blueprint/env.yaml` count as DSL - in Claude Code, Codex
+  (`apply_patch`), opencode, pi and omp, which all run the same hook script - and get the note and
+  the Stop check like a domain's model. The other files in the root (`schema.yml`,
+  `semantic_model.yml`, `context-map.md`, the copied `elasticore-*.md` guides) are still refused as
+  regenerated. The skill's `references/quick-reference.md` and the READMEs say what the file is.
+- **Tests:** the hook tests edit the root `env.yml` and `env.yaml` (allowed; Stop without a build
+  sends the agent back; after a build it does not), check that the root `schema.yml`,
+  `semantic_model.yml`, `context-map.md` and a copied guide are still refused, and do the same through
+  Codex's `apply_patch`; the opencode adapter test edits the root `env.yml` and goes idle unbuilt.
+
 ## 1.4.0
 
 For ElastiCORE 3.0.261119 and later, like 1.3.0. What you get: the kit in two more coding agents,
