@@ -167,6 +167,13 @@ out = await after(plugin, s, "edit", { filePath: "src/main/resources/blueprint/s
 check("a DSL edit by a relative path gets the note", out.includes(NOTE + "You changed the ElastiCORE model"), out)
 await idle(plugin, s)
 
+// The env.yml in the blueprint root, which every domain inherits (ElastiCORE 3.1), is the model too.
+s = session()
+out = await after(plugin, s, "edit", { filePath: "src/main/resources/blueprint/env.yml", oldString: "a", newString: "b" }, "ok")
+check("an edit of the shared blueprint/env.yml gets the note", out.includes(NOTE + "You changed the ElastiCORE model"), out)
+sent = await idle(plugin, s)
+check("and idle with it not compiled prompts the session", sent.length === 1 && /Run \.\/gradlew compileJava/.test(sent[0].body.parts[0].text), JSON.stringify(sent))
+
 s = session()
 const warned = "> Task :elcore3\n[elcore3] DSL validation warnings:\n  - Product.name: unknown type 'strin'\n=== elcore3: 1 written / 0 unchanged / 0 skipped / 0 failed ===\nBUILD SUCCESSFUL in 4s\n"
 out = await after(plugin, s, "bash", { command: "./gradlew compileJava" }, warned, { output: warned, exit: 0 })
