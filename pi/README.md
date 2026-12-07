@@ -24,7 +24,7 @@ the agent answered that the user had asked it not to build. pi was checked insta
 As a pi package, for you:
 
 ```bash
-pi install git:github.com/xsko/elasticore-agent-kit@v1.4.0
+pi install git:github.com/xsko/elasticore-agent-kit@v1.5.0
 ```
 
 That adds the package to `~/.pi/agent/settings.json`: the extension and the skills `elasticore`,

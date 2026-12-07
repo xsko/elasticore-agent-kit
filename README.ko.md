@@ -72,7 +72,7 @@ skill, Codex agent 형식의 modeler와 reviewer, 그리고 hook과 그것을 �
 `codex plugin add elasticore@elasticore-agent-kit`. 자세한 내용은 [codex/README.md](codex/README.md). (아래 비교의 Codex는
 skill만으로, kit 0.3.0으로 돌렸습니다.)
 
-**pi:** `pi install git:github.com/xsko/elasticore-agent-kit@v1.4.0`이 skill과 hook을 돌리는 extension을 설치합니다. 또는
+**pi:** `pi install git:github.com/xsko/elasticore-agent-kit@v1.5.0`이 skill과 hook을 돌리는 extension을 설치합니다. 또는
 이 저장소를 받아 `pi/install.sh`(또는 `pi/install.ps1`)를 실행합니다. 한 프로젝트에만 쓰려면 `--project` - pi는 프로젝트의
 파일을 그 프로젝트를 신뢰(trust)한 뒤에만 읽으므로, 그다음 pi에서 프로젝트를 신뢰합니다. 자세한 내용은 [pi/README.md](pi/README.md).
 

@@ -91,7 +91,7 @@ and hooks as a plugin - `codex plugin marketplace add xsko/elasticore-agent-kit`
 `codex plugin add elasticore@elasticore-agent-kit` - see [codex/README.md](codex/README.md). (The
 comparison below ran Codex with the skill alone, kit 0.3.0.)
 
-**pi:** `pi install git:github.com/xsko/elasticore-agent-kit@v1.4.0` installs the skills and an
+**pi:** `pi install git:github.com/xsko/elasticore-agent-kit@v1.5.0` installs the skills and an
 extension that runs the hooks; or clone this repository and run `pi/install.sh` (or
 `pi/install.ps1`), with `--project` for one project - then trust the project in pi, which loads a
 project's own files only once you do. See [pi/README.md](pi/README.md).
