@@ -1,6 +1,6 @@
 {
   "name": "elasticore-agent-kit",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "ElastiCORE for pi and oh-my-pi: the kit's skills, and an extension that runs its hooks.",
   "private": true,
   "type": "module",

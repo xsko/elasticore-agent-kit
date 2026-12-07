@@ -4,8 +4,22 @@ The plugin's `version` in `plugins/elasticore/.claude-plugin/plugin.json` pins w
 raise it with every release, or `claude plugin update` finds nothing new. Each version's section
 here becomes the notes of its GitHub release when its tag is pushed ([RELEASING.md](RELEASING.md)).
 
-## Unreleased
+## 1.5.0
 
+For ElastiCORE 3.0.261119 and later, and for the 3.1 release candidate `3.1.0-rc1`. What you get:
+an edit of the project-wide `blueprint/env.yml` that ElastiCORE 3.1 reads is treated as a model
+change, and one place in the README that says how to update the kit in every coding agent.
+
+**Update.** Claude Code: `claude plugin marketplace update elasticore-agent-kit`, then
+`claude plugin update elasticore@elasticore-agent-kit`, and a new session. opencode and Codex CLI:
+`git pull` in your clone of this repository and run the installer again (or, for the Codex plugin,
+`codex plugin marketplace upgrade`). pi and omp: `pi install git:github.com/xsko/elasticore-agent-kit@v1.5.0`,
+or `git pull` and `pi/install.sh` (`pi/install.ps1` on Windows) again.
+
+- **Install and update, tool by tool** ([#30](https://github.com/xsko/elasticore-agent-kit/issues/30)).
+  The README's Update section covers every tool and install method in one table, with the update
+  command and how to see the installed version; `opencode/README.md` and `codex/README.md` get an
+  Update section.
 - **The shared `blueprint/env.yml` is the model** ([#32](https://github.com/xsko/elasticore-agent-kit/issues/32)).
   ElastiCORE 3.1 reads `src/main/resources/blueprint/env.yml`, which every domain's `env.yml`
   inherits. The hook took every file in the blueprint root for one the generator writes, so an edit
