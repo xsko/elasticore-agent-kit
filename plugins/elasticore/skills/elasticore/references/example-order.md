@@ -25,6 +25,7 @@ entity:
       orderId:    string(36) @id @genid
       customerId: long
       status:     OrderStatus
+      version:    long @jpa:Version
       total:      money(12.2) @default(0) @compute(sum(lines.subTotal))
       lines:      List<OrderLine> @OneToMany(mappedBy="order") @dtype(List<OrderLineDTO>) @minsize(1, 'the cart is empty')
     states:
@@ -91,6 +92,7 @@ generator drops it and says so. The order needs only to know whose it is - `cust
 | `@access(read=owner, create=public, update=owner)` on `Customer` | Anyone may sign up; a customer reads and changes only their own record (an administrator may too) |
 | `@login`, `@password` | The sign-in name; the password is stored as a hash and never returned |
 | `states: status:` | An order starts `PLACED`; `ship` and `cancel` are allowed only from `PLACED`; only a `CANCELLED` order may be deleted |
+| `version: long @jpa:Version` | Two people who ship and cancel the same order at once: the second gets a 409 instead of undoing the first |
 | `@compute(sum(lines.subTotal))`, `@compute(unitCost * quantity)` | The server calculates totals; a client cannot set them |
 | `@snapshot(product.price)` | The line keeps the price at the time of the order, even if the product's price changes later |
 | `@genid` on `string(36)` | The key is generated: a 3-letter prefix and 33 random letters and digits |

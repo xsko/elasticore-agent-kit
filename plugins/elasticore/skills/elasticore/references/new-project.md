@@ -80,8 +80,8 @@ tasks.named('test') {
 
 The `elasticore { }` block chooses the architecture of the 3.0 rule engine. A build without it runs
 the rule engine too, as layered Java. `output = 'v2'` runs the 2.x generator, which ignores
-`@access`, `@owner`, `@password`, `states:`, `@compute` and `@snapshot` without a warning and whose
-services do not compile on Spring Boot 4 - never for a new project. `architecture = 'layered'` in
+`@access`, `@owner`, `@password`, `states:`, `@compute` and `@snapshot` without a warning (before
+ElastiCORE 3.1.0-rc6 its services do not compile on Spring Boot 4 either) - never for a new project. `architecture = 'layered'` in
 Java does not do `states:`, `@compute` or `@snapshot` (the generator warns).
 
 ## `src/main/resources/blueprint/shop/env.yml`

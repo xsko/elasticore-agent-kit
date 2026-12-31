@@ -116,7 +116,7 @@ try {
 | 403 | `forbidden` | the user may not do this: say so, and do not offer it again |
 | 404 | `not-found` | the row is gone, or is another's (`@owner`); a reference a request names does not exist (`code` `reference.<Entity>.<field>`). `findById` answers `null` instead |
 | 409 | `state.<Entity>.<field>.<command>` | the state does not allow the step: read the row again |
-| 409 | `unique`, `stale`, `referenced` | a value another row has; changed by someone else since it was read (read it again); still referenced by another row |
+| 409 | `already-exists`, `unique`, `stale`, `referenced` | a key, a login (`unique` before ElastiCORE 3.1.0-rc6) or another value a row already has; changed by someone else since it was read (read it again); still referenced by another row |
 | 422 | `invariant.<Entity>.<rule>` and other rules | the domain refused it: show `detail` |
 
 `me()` answers `null` instead of a 401, `findById` `null` instead of a 404.

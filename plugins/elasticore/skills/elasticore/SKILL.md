@@ -179,8 +179,8 @@ The **2.x generator** (`elcore`) ignores `@access`, `@owner`, `@password`, `@log
 `@compute` and `@snapshot` **without a warning**, and writes `money` and `quantity` fields without the
 converters the rule engine adds. Do not use those in a project on the 2.x path - tell the user what
 they would need, and that moving to the rule engine is their decision. The 2.x path is for 2.x
-projects being upgraded; on Spring Boot 4 its generated services do not compile, so a new project
-never uses it.
+projects being upgraded, never for a new one. On Spring Boot 4 its services compile since ElastiCORE
+3.1.0-rc6 only.
 
 On the rule engine the architecture decides what is enforced:
 
