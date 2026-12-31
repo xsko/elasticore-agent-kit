@@ -126,6 +126,7 @@ A visitor gets 401, a signed-in member who may not 403. `recipe-shop.md` is a wh
 
 ```yaml
       status:    OrderStatus -- status (an enum with PLACED, SHIPPED, CANCELLED)
+      version:   long @jpa:Version -- the second of two steps at once answers 409
       total:     money(12.2) @compute(sum(lines.subTotal)) -- the lines added up
     states:
       status:
@@ -136,7 +137,8 @@ A visitor gets 401, a signed-in member who may not 403. `recipe-shop.md` is a wh
 ```
 
 `states:` gives `POST /api/<domain>/<entity>/{id}/ship` and `.../cancel`; a step the state does not
-allow answers 409 (`code` `state.PurchaseOrder.status.cancel`). On an order line,
+allow answers 409 (`code` `state.PurchaseOrder.status.cancel`). Keep the `version` field: without it two
+steps given at once may both pass, and ElastiCORE 3.1.0-rc6 and later warn. On an order line,
 `unitPrice: money(10.2) @snapshot(product.price)` keeps the price as it was when ordered and
 `subTotal: money(12.2) @compute(unitPrice * quantity)` works it out on every save; `@compute` takes
 `a * b`, `a + b`, `a - b` or `sum(members.field)`. Neither is taken from a request.

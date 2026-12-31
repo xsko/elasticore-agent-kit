@@ -4,6 +4,26 @@ The plugin's `version` in `plugins/elasticore/.claude-plugin/plugin.json` pins w
 raise it with every release, or `claude plugin update` finds nothing new. Each version's section
 here becomes the notes of its GitHub release when its tag is pushed ([RELEASING.md](RELEASING.md)).
 
+## 1.6.0
+
+Follows ElastiCORE 3.1.0-rc6; 3.0.261119 and later still work. What you get: models the agent writes from the
+recipes build without a DSL warning on 3.1.0-rc6.
+
+**Update.** Claude Code: `claude plugin marketplace update elasticore-agent-kit`, then
+`claude plugin update elasticore@elasticore-agent-kit`, and a new session. opencode and Codex CLI:
+`git pull` in your clone of this repository and run the installer again (or, for the Codex plugin,
+`codex plugin marketplace upgrade`). pi and omp: `pi install git:github.com/xsko/elasticore-agent-kit@v1.6.0`,
+or `git pull` and `pi/install.sh` (`pi/install.ps1` on Windows) again.
+
+- **A lifecycle has a version field.** 3.1.0-rc6 warns of a `states:` entity without one, since two steps given
+  at once may both pass; `elcoreValidate -Pstrict` fails on that warning. The order example, the shop recipe and
+  the quick reference now have `version: long @jpa:Version`: the second step answers 409.
+- **A taken login** answers 409 with `code` `already-exists` since 3.1.0-rc6, `unique` before: the shop recipe and
+  `references/screens.md` say both.
+- **The 2.x generator on Spring Boot 4:** its services compile since 3.1.0-rc6, and the skill says so. It is still
+  not for a new project.
+- **Tests:** the contract check knows both forms, before 3.1.0-rc6 and since.
+
 ## 1.5.0
 
 For ElastiCORE 3.0.261119 and later, and for the 3.1 release candidate `3.1.0-rc1`. What you get:

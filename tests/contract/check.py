@@ -66,6 +66,13 @@ GA_SINCE = (3, 0, 261119)
 # ddd over MyBatis, elcoreValidate - is in it; an older version is refused, not checked.
 MINIMUM = GA_SINCE
 
+
+def follows_rc6(version):
+    """Whether the version has what 3.1.0-rc6 changed: a taken login's code, how a file that does not parse is
+    named, and 2.x services that compile on Spring Boot 4."""
+    return at_least(version, (3, 1, 0)) and not re.search(r"^3\.1\.0-(alpha|beta|rc[1-5]$)", version)
+
+
 # The library recipe's contracts, in the order they run.
 LIBRARY = {
     "files": "recipe-library.md has its four files",
@@ -106,7 +113,7 @@ SHOP = {
     "kept": "PurchaseOrderService with the added method is kept: UNCHANGED(your edits kept)",
     "starts": "the shop starts, with the seed's administrator and products",
     "S1": "S1 sign up: 200, role U although A was sent, no password in the answer",
-    "S2": "S2 a taken login 409 unique; a birth date tomorrow, a zipcode abc, no address, a 7-character password: 400 each",
+    "S2": "S2 a taken login 409; a birth date tomorrow, a zipcode abc, no address, a 7-character password: 400 each",
     "S3": "S3 sign in: wrong password 401 'Wrong login or password'; right 200; me 200; sign out 204; me 401 (generated)",
     "S4": "S4 products read and searched without signing in; create 401 visitor, 403 member, 200 admin",
     "S5": "S5 an order: PLC, the signed-in member, orderedAt set, unitPrice the product's, totals worked out, no cardNumber",
@@ -491,8 +498,9 @@ def check_shop(work, version, template, run, java, temp, mybatis=False):
         bad = [visitor("POST", "/member", m)[0] for m in (
             member("park", birthDate=tomorrow), member("choi", address=dict(home, zipcode="abc")),
             {k: v for k, v in member("jung").items() if k != "address"}, member("yoon", password="pw-1234"))]
-        # A taken unique value answers 409 unique, on MyBatis as on JPA (recipe-shop.md, On MyBatis).
-        check(label["S2"], st_dup == 409 and code(dup) == "unique" and bad == [400] * 4, where,
+        # The same code on MyBatis as on JPA (recipe-shop.md, On MyBatis).
+        taken = "already-exists" if follows_rc6(version) else "unique"
+        check(label["S2"], st_dup == 409 and code(dup) == taken and bad == [400] * 4, where,
               "%s %s %s" % (st_dup, code(dup), bad))
 
         st_wrong, wrong = kim("POST", "/member/signin", {"login": "kim", "password": "nope"})
@@ -1081,7 +1089,8 @@ def main():
     # The rule engine stops the build on it, naming the file and the parser's message.
     check("a YAML file that does not parse is printed as 'LOAD ERROR' and stops the build, naming the file",
           rc != 0 and "* LOAD ERROR: " in out and "the model check failed" in out
-          and "review.yml - not read, nothing it declares was generated" in out and not find(java, "Review.java"),
+          and re.search(r"review\.yml(:\d+)?(: LOAD ERROR)? - not read, nothing it declares was generated", out)
+          and not find(java, "Review.java"),
           "SKILL.md section 5; references/quick-reference.md; hooks/elasticore-hook.sh post-bash", "exit %d" % rc)
     _, note, _ = hook("post-bash", bash_payload("broken", "./gradlew compileJava", out, rc))
     check("the hook reports it and keeps the note",
@@ -1427,9 +1436,9 @@ def main():
     run(legacy, "elcore")
     rc, out = run(legacy, "compileJava")
     write(os.path.join(work, "legacy-compile.log"), out)
-    check("on Spring Boot 4 the 2.x generator's services do not compile (Spring Data 4 delete API)",
-          rc != 0 and "PredicateSpecification" in out,
-          "SKILL.md section 3 - when this fails, ElastiCORE fixed it: update the skill",
+    check("on Spring Boot 4 the 2.x generator's services compile since 3.1.0-rc6, and not before",
+          rc == 0 if follows_rc6(version) else rc != 0 and "PredicateSpecification" in out,
+          "SKILL.md section 3; references/new-project.md",
           "exit %d; see %s" % (rc, os.path.join(work, "legacy-compile.log")))
     legacy_dto = find(os.path.join(legacy, "src", "main", "java"), "ProductDTO.java")
     if legacy_dto:

@@ -105,6 +105,7 @@ entity:
       orderId:   long @id @sequence
       memberId:  long -- who ordered it, the signed-in member set by the server
       status:    OrderStatus -- status
+      version:   long @jpa:Version -- counts the changes, so two at once cannot both pass
       orderedAt: datetime @readonly @default(now) -- ordered at, set by the server
       shipTo:    Address @Embedded -- delivery address
       card:      Card! @Embedded -- payment card
@@ -159,6 +160,9 @@ Why each piece is there:
   `state.PurchaseOrder.status.ship` (or `.cancel`, `.delete`). The controller gets
   `POST /api/store/purchaseOrder/{orderId}/ship` and `.../cancel`; the TypeScript client `canShip(order)`
   for the buttons. An order has no `PUT`: it changes by its commands only.
+- `version: long @jpa:Version` refuses the second of two commands given at the same moment (409
+  `stale`): without it a ship and a cancel may both pass and the last one stays. ElastiCORE 3.1.0-rc6 and
+  later list a DSL warning for a lifecycle without one.
 - `@snapshot(product.price)` copies the price once, when the line is saved: a later price change
   leaves the order as it was. `@compute(...)` works the subtotal and the total out on every save;
   values sent for them are ignored. A `productId` that names no product answers 404
@@ -360,7 +364,7 @@ session: keep the cookie (`curl -c jar -b jar`). Dates are `yyyy-MM-dd`, times
 | Operation | Request | Answer |
 |---|---|---|
 | Sign up | `POST /api/store/member` `{"login":"kim","password":"pw-12345","name":"Kim","address":{"street":"1 A St","city":"Seoul","zipcode":"12345"}}` | 200, the member: `role` `U`, no `password`; `"role":"A"` in the request is ignored |
-| A taken login | the same `login` again | 409, `code` `unique` |
+| A taken login | the same `login` again | 409, `code` `already-exists` (`unique` before ElastiCORE 3.1.0-rc6) |
 | Invalid member | `birthDate` tomorrow; `zipcode` `abc`; no `address`; a `password` of 7 characters | 400 each |
 | Sign in | `POST /api/store/member/signin` `{"login":"kim","password":"pw-12345"}` | 200, the member; a session cookie. Wrong password 401 `Wrong login or password` |
 | Who am I | `GET /api/store/member/me` | 200, the member; 401 when not signed in |
@@ -458,5 +462,5 @@ and the status is stored as its code (`PLC`). Then, after the first generation, 
 ```
 
 The controller, the seed, the events and every request of the API table are the same; the agent
-kit's contract test runs them all on this MyBatis shop too; a taken login is 409 with `code`
-`unique`, as on JPA.
+kit's contract test runs them all on this MyBatis shop too; a taken login answers the same 409 as on
+JPA.
