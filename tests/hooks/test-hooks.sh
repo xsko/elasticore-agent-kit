@@ -123,8 +123,8 @@ failure_json() {  # failure_json <command> <error> [session] [tool]  - a command
         "${3:-s1}" "${4:-Bash}" "$1" "$2"
 }
 
-stop_json() {  # stop_json <active> [session]
-    printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":%s}' "${2:-s1}" "$1"
+stop_json() {  # stop_json <active> [session] [last answer, already JSON-escaped]
+    printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":%s,"last_assistant_message":"%s"}' "${2:-s1}" "$1" "${3:-Done.}"
 }
 
 marker="$CLAUDE_PLUGIN_DATA/dsl-changed-s1"
@@ -785,16 +785,16 @@ check "a build without elcore3ts compiles the change" [ ! -f "$CLAUDE_PLUGIN_DAT
 run stop "$(stop_json false ts2)"
 check "the client not regenerated: reminded, naming both steps, not the build" \
     eval 'noted && has "$out" "The TypeScript client was not regenerated" && has "$out" "elcore3ts" && has "$out" "were not type-checked" && has "$out" "$tsp/web" && ! has "$out" "no successful Gradle build" && valid_json'
-run stop "$(stop_json false ts2)"
-check "once" quiet
+run stop "$(stop_json true ts2)"
+check "and again while it is not done" eval 'noted && has "$out" "The TypeScript client was not regenerated"'
 
 run post-edit "$(edit_json Edit "$tsmodel" ts3)"
 run post-bash "$(bash_json "./gradlew elcore3ts compileJava" "$tsboth" ts3)"
 run stop "$(stop_json false ts3)"
 check "the screens not checked: reminded of that alone" \
     eval 'noted && has "$out" "The screens were not type-checked" && has "$out" "npm run check" && ! has "$out" "was not regenerated" && valid_json'
-run stop "$(stop_json false ts3)"
-check "once too" quiet
+run stop "$(stop_json true ts3)"
+check "again too" eval 'noted && has "$out" "The screens were not type-checked"'
 
 run post-edit "$(edit_json Edit "$tsmodel" ts4)"
 run post-bash "$(bash_json "./gradlew elcore3ts compileJava" "$tsboth" ts4)"
@@ -907,8 +907,8 @@ check "and keeps the note" [ -f "$CLAUDE_PLUGIN_DATA/dsl-changed-aw2" ]
 run stop "$(stop_json false aw2)"
 check "the Stop says built, the warnings left and how to accept one - not that nothing was built" \
     eval 'noted && has "$out" "built; 1 DSL warning(s) left: $w3" && has "$out" ".elasticore/accepted-warnings.txt" && ! has "$out" "no successful Gradle build" && ! has "$out" "Coverage.term" && valid_json'
-run stop "$(stop_json false aw2)"
-check "once" quiet
+run stop "$(stop_json true aw2)"
+check "and again while it is left" eval 'noted && has "$out" "built; 1 DSL warning(s) left: $w3"'
 
 # Accepted after the build, before the Stop: the Stop reads the file again.
 warnlate="$work/warnlate"
@@ -955,22 +955,159 @@ check "with no DSL change, Claude may stop" quiet
 
 run post-edit "$(edit_json Write "$model")"
 run stop "$(stop_json false)"
-check "after an unbuilt DSL change, Claude is sent back to build once" eval 'noted && has "$out" "\"hookEventName\":\"Stop\"" && has "$out" "compileJava"'
+check "after an unbuilt DSL change, Claude is sent back to build" eval 'noted && has "$out" "\"hookEventName\":\"Stop\"" && has "$out" "compileJava"'
 check "the reason is valid JSON" valid_json
-run stop "$(stop_json false)"
-check "the reminder is not repeated" quiet
-
-run post-edit "$(edit_json Write "$model")"
-run stop "$(stop_json true)"
-check "stop_hook_active lets Claude stop" quiet
-check "and keeps the note for the next stop" [ -f "$marker" ]
+check "and the note stays until a build" [ -f "$marker" ]
 
 run post-bash "$(bash_json "./gradlew compileJava" "$built3")"
+run stop "$(stop_json true)"
+check "after the build Claude may stop" quiet
 run post-edit "$(edit_json Write "$model" other)"
 run stop "$(stop_json false s1)"
 check "another session's DSL change does not hold this one" quiet
 run stop "$(stop_json false other)"
 check "it holds the session that made it" eval 'has "$out" "compileJava"'
+
+# An agent that tries again without a build is sent back again, three times in all; then it is let
+# through, and the user is told.
+run post-edit "$(edit_json Edit "$model" h1)"
+run stop "$(stop_json false h1)"
+check "held: the first reminder says how to finish without a build" \
+    eval 'noted && has "$out" "compileJava" && has "$out" "starts \\\"Not verified:\\\"" && ! has "$out" "the last of" && valid_json'
+run stop "$(stop_json true h1)"
+check "held: a second Stop without a build is sent back too, stop_hook_active or not" eval 'noted && has "$out" "compileJava" && ! has "$out" "the last of"'
+run stop "$(stop_json true h1)"
+check "held: the third says that it is the last, and what the answer has to say" \
+    eval 'noted && has "$out" "the last of 3 reminders" && has "$out" "do not report the change as done" && valid_json'
+run stop "$(stop_json true h1)"
+check "held: after three the agent is let through, and the user is told that the change is not verified" \
+    eval '[ "$rc" -eq 0 ] && has "$out" "\"systemMessage\":" && has "$out" "is not verified: no successful build" && ! has "$out" "additionalContext" && ! has "$out" "\"decision\"" && valid_json'
+check "held: the change is still noted as not built" [ -f "$CLAUDE_PLUGIN_DATA/dsl-changed-h1" ]
+run stop "$(stop_json false h1)"
+check "held: in the turns after it, nothing more is said" quiet
+run post-edit "$(edit_json Edit "$model" h1)"
+check "held: the next DSL edit says again what to run" eval 'noted && has "$out" "You changed the ElastiCORE model"'
+run stop "$(stop_json false h1)"
+check "held: and its Stop sends back again" eval 'noted && ! has "$out" "the last of"'
+run post-bash "$(bash_json "./gradlew compileJava" "$built3" h1)"
+run stop "$(stop_json true h1)"
+check "held: a build in between ends it" quiet
+
+# A failed build in between: the reminders go on counting.
+run post-edit "$(edit_json Edit "$model" h2)"
+run stop "$(stop_json false h2)"
+run post-bash "$(failure_json "./gradlew compileJava" "Exit code 1\\n> Task :compileJava FAILED\\nBUILD FAILED in 3s" h2)"
+run stop "$(stop_json true h2)"
+run post-bash "$(failure_json "./gradlew compileJava" "Exit code 1\\n> Task :compileJava FAILED\\nBUILD FAILED in 3s" h2)"
+run stop "$(stop_json true h2)"
+check "held: with builds that fail in between, the third reminder is the last" eval 'noted && has "$out" "the last of 3 reminders"'
+
+# An agent that cannot build, or was asked not to, says so and is let through before the third.
+run post-edit "$(edit_json Edit "$model" h3)"
+run stop "$(stop_json false h3 "Not verified: I did not build.")"
+check "not verified: said without having been asked, the build is asked for once" eval 'noted && has "$out" "compileJava"'
+run stop "$(stop_json true h3 "The change is not verified yet, but it should be fine.")"
+check "not verified: in the middle of a sentence it does not count" noted
+run stop "$(stop_json true h3 "Changed.\\n\\n- **Not verified:** \\"no JDK\\" on this machine")"
+check "not verified: in a line of its own it does, with list and bold marks too" quiet
+run stop "$(stop_json false h3)"
+check "not verified: and nothing more is said of this change" quiet
+
+# One step of several done: the next one is named, and the count goes on.
+run post-edit "$(edit_json Edit "$tsmodel" h4)"
+run stop "$(stop_json false h4)"
+run post-bash "$(bash_json "./gradlew compileJava" "$built3" h4)"
+run stop "$(stop_json true h4)"
+check "held: after the build, the client is asked for" \
+    eval 'noted && has "$out" "The TypeScript client was not regenerated" && ! has "$out" "no successful Gradle build" && ! has "$out" "the last of"'
+run stop "$(stop_json true h4)"
+run stop "$(stop_json true h4)"
+check "held: and the user is told that the client was not regenerated" \
+    eval 'has "$out" "systemMessage" && has "$out" "the TypeScript client was not regenerated" && ! has "$out" "no successful build"'
+
+# An agent that tries to mend what the DSL cannot: an edit and a build before every Stop. The
+# count goes on through them, or it would never get out.
+for turn in 1 2 3; do
+    run post-edit "$(edit_json Edit "$wmodel" h7)"
+    run post-bash "$(bash_json "./gradlew compileJava" "$(warnlist "$w3")" h7)"
+    run stop "$(stop_json "$([ "$turn" = 1 ] && echo false || echo true)" h7)"
+done
+check "held: an edit and a build before every Stop - the third is the last all the same" \
+    eval 'noted && has "$out" "built; 1 DSL warning(s) left" && has "$out" "the last of 3 reminders"'
+run post-edit "$(edit_json Edit "$wmodel" h7)"
+run post-bash "$(bash_json "./gradlew compileJava" "$(warnlist "$w3")" h7)"
+run stop "$(stop_json true h7)"
+check "held: and then it is let through" eval 'has "$out" "systemMessage" && has "$out" "1 DSL warning(s) left" && ! has "$out" "additionalContext"'
+run post-edit "$(edit_json Edit "$wmodel" h7)"
+run stop "$(stop_json false h7)"
+check "held: an edit in a later turn is a new change" eval 'noted && ! has "$out" "the last of"'
+run post-edit "$(edit_json Edit "$wmodel" h7)"
+run stop "$(stop_json true h7 "1. Not verified: no JDK on this machine")"
+check "not verified: counts after another edit too, and behind a number" quiet
+
+# Waiting for a build or a subagent in the background is not finishing.
+waiting_json() {  # waiting_json <session> <background tasks>
+    printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"Waiting.","background_tasks":[%s],"session_crons":[]}' "$1" "$2"
+}
+run post-edit "$(edit_json Edit "$model" h8)"
+run stop "$(waiting_json h8 '{"id":"t1","type":"shell","status":"running","description":"build","command":"cd \"/c/my shop\" && ./gradlew compileJava --no-daemon"}')"
+check "waiting: a build running in the background is waited for" quiet
+run stop "$(waiting_json h8 '{"id":"t2","type":"subagent","status":"running","description":"model the shop","agent_type":"modeler"}')"
+check "waiting: and a subagent" quiet
+check "waiting: neither counts as a reminder" [ ! -f "$CLAUDE_PLUGIN_DATA/stop-held-h8" ]
+run stop "$(waiting_json h8 '{"id":"t3","type":"shell","status":"running","description":"server","command":"./gradlew :app:bootRun"},{"id":"t4","type":"shell","status":"running","description":"logs","command":"tail -f build.log"}')"
+check "waiting: an application or a log that runs is no build to wait for" eval 'noted && has "$out" "no successful Gradle build"'
+n=0
+for c in "./gradlew bootJar && java -jar build/libs/shop.jar" "./gradlew build; npm run dev" "./gradlew classes run" "./gradlew build bootTestRun" "./gradlew build --continuous"; do
+    n=$((n + 1))
+    run post-edit "$(edit_json Edit "$model" "h9$n")"
+    run stop "$(waiting_json "h9$n" "{\"id\":\"t5\",\"type\":\"shell\",\"status\":\"running\",\"description\":\"x\",\"command\":\"$c\"}")"
+    check "waiting: nor a build that goes on to run something: $c" noted
+done
+run post-edit "$(edit_json Edit "$model" h96)"
+run stop "$(waiting_json h96 '{"id":"t6","type":"shell","status":"running","description":"x","command":"cd shop && ./gradlew build 2>&1 | tee build.log; echo done"}')"
+check "waiting: a build whose output is kept is waited for" quiet
+
+# Work in the background wakes the agent with stop_hook_active false: no new turn, so the
+# count goes on, whatever it edits.
+run post-edit "$(edit_json Edit "$model" h10)"
+run stop "$(stop_json false h10)"
+for turn in 2 3 4; do
+    run post-edit "$(edit_json Edit "$model" h10)"
+    run stop "$(waiting_json h10 '{"id":"t7","type":"subagent","status":"running","description":"x","agent_type":"modeler"}')"
+    run post-edit "$(edit_json Edit "$model" h10)"
+    run stop "$(stop_json false h10)"
+    [ "$turn" != 3 ] || check "held: woken by background work, the third reminder is the last" eval 'noted && has "$out" "the last of 3 reminders"'
+done
+check "held: and then it is let through" eval 'has "$out" "systemMessage" && ! has "$out" "additionalContext"'
+# Another Stop hook keeps the next turn going: the change made in it is a new one all the same.
+run post-edit "$(edit_json Edit "$model" h10)"
+run stop "$(stop_json true h10)"
+check "held: an edit after the agent was let through is a new change" eval 'noted && ! has "$out" "the last of"'
+
+# The count cannot be kept: let through, or the agent would be sent back for ever.
+run post-edit "$(edit_json Edit "$model" h5)"
+mkdir "$CLAUDE_PLUGIN_DATA/stop-held-h5"
+run stop "$(stop_json false h5)"
+check "held: a count that cannot be kept lets the agent stop" quiet
+rmdir "$CLAUDE_PLUGIN_DATA/stop-held-h5"
+run post-edit "$(edit_json Edit "$model" h6)"
+printf 'many\n' > "$CLAUDE_PLUGIN_DATA/stop-held-h6"
+run stop "$(stop_json false h6)"
+check "held: a count that is no number starts again" eval 'noted && [ "$(cat "$CLAUDE_PLUGIN_DATA/stop-held-h6")" = 1 ]'
+
+# The notes of a change nobody built go after thirty days; a new one stays.
+: > "$CLAUDE_PLUGIN_DATA/dsl-changed-old"
+: > "$CLAUDE_PLUGIN_DATA/stop-held-old"
+touch -t 202601010000 "$CLAUDE_PLUGIN_DATA/dsl-changed-old" "$CLAUDE_PLUGIN_DATA/stop-held-old"
+# A session taken up again after that time: its own note is not an old one.
+run post-edit "$(edit_json Edit "$model" h11)"
+touch -t 202601010000 "$CLAUDE_PLUGIN_DATA/dsl-changed-h11"
+run stop "$(stop_json false h11)"
+check "a session's own note is kept, however old" noted
+run stop "$(stop_json false nobody)"
+check "old notes of a change are removed, new ones kept" \
+    eval 'quiet && [ ! -f "$CLAUDE_PLUGIN_DATA/dsl-changed-old" ] && [ ! -f "$CLAUDE_PLUGIN_DATA/stop-held-old" ] && [ -f "$CLAUDE_PLUGIN_DATA/dsl-changed-h6" ]'
 
 # --- the shared blueprint/env.yml (ElastiCORE 3.1): every domain inherits it, so it is the model ----
 printf 'elasticore:\n  config:\n    mode: jpa\n' > "$blueprint/env.yml"
@@ -1050,11 +1187,19 @@ check "codex: a patch of the DSL gets the note to build" eval 'noted && has "$ou
 run_codex stop "$(printf '{"session_id":"cx2","turn_id":"t-2","cwd":"%s","hook_event_name":"Stop","model":"gpt-5.6-sol","stop_hook_active":false,"last_assistant_message":"Done."}' "$engine")"
 check "codex: the Stop with the DSL change not built answers decision block, the reminder as the reason" \
     eval '[ "$rc" -eq 0 ] && has "$out" "\"decision\":\"block\"" && has "$out" "\"reason\":\"The ElastiCORE model changed" && ! has "$out" "additionalContext" && valid_json'
-run_codex stop "$(printf '{"session_id":"cx2","turn_id":"t-3","cwd":"%s","hook_event_name":"Stop","stop_hook_active":false}' "$engine")"
-check "codex: once" quiet
+run_codex stop "$(printf '{"session_id":"cx2","turn_id":"t-3","cwd":"%s","hook_event_name":"Stop","stop_hook_active":true,"last_assistant_message":null}' "$engine")"
+check "codex: a second Stop without a build is blocked too" eval 'has "$out" "\"decision\":\"block\"" && has "$out" "compileJava"'
+run_codex stop "$(printf '{"session_id":"cx2","turn_id":"t-4","cwd":"%s","hook_event_name":"Stop","stop_hook_active":true,"last_assistant_message":"Done."}' "$engine")"
+check "codex: the third is the last" eval 'has "$out" "\"decision\":\"block\"" && has "$out" "the last of 3 reminders"'
+run_codex stop "$(printf '{"session_id":"cx2","turn_id":"t-5","cwd":"%s","hook_event_name":"Stop","stop_hook_active":true,"last_assistant_message":"Done."}' "$engine")"
+check "codex: then it is let through and the user told" \
+    eval '[ "$rc" -eq 0 ] && has "$out" "\"systemMessage\":" && has "$out" "is not verified" && ! has "$out" "\"decision\"" && valid_json'
 run_codex post-edit "$(cx_patch PostToolUse cx3 "$engine" "*** Update File: src/main/resources/blueprint/shop/model/entity.yml\\n@@\\n-a\\n+b")"
 run_codex stop "$(printf '{"session_id":"cx3","turn_id":"t-2","cwd":"%s","hook_event_name":"Stop","stop_hook_active":true}' "$engine")"
-check "codex: stop_hook_active lets it stop" quiet
+check "codex: stop_hook_active alone does not let it stop" eval 'has "$out" "\"decision\":\"block\""'
+run_codex stop "$(printf '{"session_id":"cx3","turn_id":"t-3","cwd":"%s","hook_event_name":"Stop","stop_hook_active":true,"last_assistant_message":"Changed.\\nNot verified: asked not to build."}' "$engine")"
+check "codex: an answer that says Not verified does" quiet
+run_codex post-edit "$(cx_patch PostToolUse cx3 "$engine" "*** Update File: src/main/resources/blueprint/shop/model/entity.yml\\n@@\\n-a\\n+b")"
 run stop "$(printf '{"session_id":"cx3","turn_id":"t-4","cwd":"%s","hook_event_name":"Stop","stop_hook_active":false}' "$engine")"
 check "codex: a payload with turn_id is taken for Codex's without the argument too" eval 'has "$out" "\"decision\":\"block\""'
 # A shell call's PostToolUse, as Codex 0.172 sends it (captured): tool_response is the output

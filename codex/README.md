@@ -111,7 +111,7 @@ Checked with Codex CLI 0.172.0, each in a fresh `CODEX_HOME`: the plugin from Gi
 | Skill `elasticore` | Which generator the build runs, whose a file is, where a change belongs, the loop, the recipes. |
 | Skill `report-issue` | Reproduces an ElastiCORE defect in a minimal project, searches the existing issues, drafts one with the private details taken out; posts with `gh` only on your yes. |
 | Skill `contribute` | In a checkout of ElastiCORE itself: plans the change for an issue by the checkout's `CONTRIBUTING.md` before any code. |
-| Hooks | Refuse an `apply_patch` that changes a generated file (or replaces a merged one with a whole new content) and a Gradle run with `-Pforce`; after a DSL change or a build, add what to do next; at the end of a turn with a DSL change no build has compiled, send Codex back once. In an ElastiCORE checkout, the contributor checks instead. |
+| Hooks | Refuse an `apply_patch` that changes a generated file (or replaces a merged one with a whole new content) and a Gradle run with `-Pforce`; after a DSL change or a build, add what to do next; at the end of a turn with a DSL change no build has compiled, send Codex back until one has, three times at most. In an ElastiCORE checkout, the contributor checks instead. |
 | Agents `elasticore-modeler`, `elasticore-reviewer` | As in Claude Code. Name them in a prompt ("have elasticore-reviewer review the change"). Codex gives a custom agent the session's sandbox and approvals; the reviewer's instructions keep it from editing. |
 
 ## How the hooks see Codex
@@ -123,7 +123,10 @@ Checked with Codex CLI 0.172.0, each in a fresh `CODEX_HOME`: the plugin from Gi
 - A shell call is `Bash`, the command in `tool_input.command` as the model wrote it (Codex runs it
   through PowerShell on Windows; the hook sees the command itself).
 - The end of a turn is `Stop`: the hook answers `{"decision": "block", "reason": "..."}`, which
-  Codex takes as the next prompt, and only when `stop_hook_active` is false - so it asks once.
+  Codex takes as the next prompt. It asks again at each `Stop` while no build has compiled the
+  change, three times at most. After the first time, an answer of Codex's with a line that starts
+  `Not verified:` (`last_assistant_message`) lets it stop. After the third the hook answers
+  `{"systemMessage": "..."}`, which lets Codex stop and tells you that the change is not verified.
 - Codex has no `PostToolUseFailure`: a shell command that failed comes as PostToolUse too, and its
   `tool_response` is the output as one string, with no exit code. So the hook tells a failed build
   by what Gradle printed (`BUILD FAILED`, no `BUILD SUCCESSFUL`), as it does for a successful one;

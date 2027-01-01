@@ -65,7 +65,7 @@ for you (`~/.pi/agent/`, or `pi install` without `-l`) needs no trust.
 |---|---|
 | Skill `elasticore` | The same skill as in Claude Code: which generator the build runs, whose a file is, where a change belongs, the loop, the recipes. `/skill:elasticore` loads it by hand. |
 | Skills `report-issue`, `contribute` | As in Claude Code: draft a reproducible ElastiCORE issue (posted only on your yes); plan work on ElastiCORE itself in a checkout of it. |
-| Extension `elasticore.js` | Blocks an edit or write of a generated file and a Gradle run with `-Pforce`; after a DSL edit or a build, appends a note to the tool's result; when the run is about to end with a DSL change no build has compiled, sends it back once (not after a run that ended in an error or was aborted). In an ElastiCORE checkout, the contributor checks instead. When the hooks cannot run - no hook script, a bash that does not run it - it says so once, at the start of the session. |
+| Extension `elasticore.js` | Blocks an edit or write of a generated file and a Gradle run with `-Pforce`; after a DSL edit or a build, appends a note to the tool's result; when the run is about to end with a DSL change no build has compiled, sends it back until one has, three times at most (not after a run that ended in an error or was aborted). In an ElastiCORE checkout, the contributor checks instead. When the hooks cannot run - no hook script, a bash that does not run it - it says so once, at the start of the session. |
 
 pi has no subagents, so there is no modeler or reviewer for it; the skill holds what they follow.
 
@@ -123,7 +123,7 @@ with `disabledProviders: [claude-plugins]`.
 As for pi, and the task agents `elasticore-modeler` (turns a requirement into a DSL change that
 generates and compiles, and reports it in business terms) and `elasticore-reviewer` (reviews a change;
 it cannot edit files). A subagent's edits count for the session that started it: a DSL change a
-subagent made still sends the main session back once at its end, as in Claude Code.
+subagent made still sends the main session back at its end, as in Claude Code.
 
 ### Why the agents are called elasticore-modeler and elasticore-reviewer here
 
@@ -145,8 +145,12 @@ agents.
 | omp `ast_edit`, then `resolve` | `pre-edit` as a Patch for each file `ast_edit` names; for a folder or a glob, for each file its preview lists. A refused preview says so, and the `resolve` that would apply it is blocked (`reject` discards it); an applied one gets `post-edit` | as above; the preview's note as `additionalContext` |
 | `tool_call` of `bash` (and pi's `powershell`) | `pre-bash`, with the folder the command runs in (omp's `cwd` when given, else the session's) and the call's id; an `apply_patch` run as a shell command (omp hands it to its patch tool) as the patch it is, file by file | as above |
 | `tool_result` | `post-edit` once per file, or `post-bash`: the whole output (pi's `structuredContent.output`, or the file pi saved a cut one to), the exit code; a failure as `PostToolUseFailure`. An omp command run `async` comes back before it ran and is not read | pi: the note appended to the result's content; omp: `additionalContext`, which omp shows the model as a separate message |
-| pi `agent_before_settle` (pi only) | `stop`, `stop_hook_active` while the run is the extension's own continuation (a new prompt ends it); not for an `outcome` other than `completed` | a message and `continue: true` - once |
-| omp `session_stop` (omp only) | `stop`, with omp's own `stop_hook_active` | `continue: true` and the reminder - once |
+| pi `agent_before_settle` (pi only) | `stop`, `stop_hook_active` while the run is the extension's own continuation (a new prompt ends it); not for an `outcome` other than `completed`; the last answer from the session | a message and `continue: true`, three times at most |
+| omp `session_stop` (omp only) | `stop`, with omp's own `stop_hook_active` and `last_assistant_message`; not for a run that ended in an error or was aborted | `continue: true` and the reminder, three times at most |
+
+The reminder comes again while something is missing, whatever the agent did in between. After the third the run ends and the
+host shows you that the change is not verified. An answer with a line that starts `Not verified:` -
+what was not done, and why - ends it after the first.
 
 Every payload carries the folder (`cwd`): the contributor checks tell a checkout of ElastiCORE by
 it, and a build whose output goes to a file is read from the file it names, relative to it. A path

@@ -66,7 +66,7 @@ async function host(kind, session, options = {}) {
   if (kind === "omp") Object.assign(api, { arktype: {}, zod: {}, logger: {} })
   const mod = await import(pathToFileURL(options.file || adapter).href + "?" + kind + ++loads)
   mod.default(api)
-  const ctx = (agent, cwd) => ({ cwd: cwd || options.cwd || project, sessionManager: { getSessionId: () => (agent && agent.id) || session }, agent, ui: options.ui })
+  const ctx = (agent, cwd) => ({ cwd: cwd || options.cwd || project, sessionManager: { getSessionId: () => (agent && agent.id) || session, getBranch: () => options.branch || [] }, agent, ui: options.ui })
   const main = kind === "omp" ? { kind: "main", id: "Main" } : undefined
   const emit = async (name, event, agent, cwd) => {
     let result
@@ -90,12 +90,15 @@ const shell = (command, output, exit, extra = {}) => ({
   details: extra.details || {},
   isError: exit !== 0,
 })
+// An entry of pi's session file with what the model answered.
+const answered = (text) => ({ type: "message", id: "m1", message: { role: "assistant", content: [{ type: "text", text }] } })
 const lastText = (result) => result && Array.isArray(result.content) ? result.content[result.content.length - 1].text : ""
 
 // --- pi ----------------------------------------------------------------------------
 {
   const s = session("pi")
-  const pi = await host("pi", s)
+  const told = []
+  const pi = await host("pi", s, { ui: { notify: (message, kind) => told.push(kind + " " + message) } })
   check("pi: the extension registers tool_call, tool_result, agent_before_settle and session_start", ["tool_call", "tool_result", "agent_before_settle", "session_start"].every((n) => pi.handlers[n]), Object.keys(pi.handlers))
   check("pi: and not omp's session_stop, so that a stop is never sent back twice", !pi.handlers.session_stop, Object.keys(pi.handlers))
 
@@ -140,13 +143,28 @@ const lastText = (result) => result && Array.isArray(result.content) ? result.co
   r = await pi.emit("tool_result", edited(ownRel, "{}", "{ }"))
   check("pi: an edit of a hand-written file gets no note", r === undefined, show(r))
 
-  // Settling with the change not built: one continuation, then none.
+  // Settling with the change not built: three continuations, then none, and the user is told.
   r = await settle(pi)
-  check("pi: settling with the model not built continues once", r && r.continue === true && r.entries.length === 1 && r.entries[0].type === "custom_message" && /no successful Gradle build/.test(r.entries[0].content), show(r))
+  check("pi: settling with the model not built continues", r && r.continue === true && r.entries.length === 1 && r.entries[0].type === "custom_message" && /no successful Gradle build/.test(r.entries[0].content), show(r))
   r = await settle(pi)
-  check("pi: and not a second time", r === undefined, show(r))
+  check("pi: and again while it is not built", r && r.continue === true && /no successful Gradle build/.test(r.entries[0].content), show(r))
   r = await settle(pi)
-  check("pi: nor after that", r === undefined, show(r))
+  check("pi: the third time is the last", r && r.continue === true && /the last of 3 reminders/.test(r.entries[0].content), show(r))
+  check("pi: until then nothing is said to the user", told.length === 0, show(told))
+  r = await settle(pi)
+  check("pi: then it settles", r === undefined, show(r))
+  check("pi: and the user is told that the change is not verified", told.length === 1 && /^warning \[ElastiCORE agent kit\] .*is not verified: no successful build/.test(told[0]), show(told))
+  r = await settle(pi)
+  check("pi: once", r === undefined && told.length === 1, show(told))
+}
+{
+  // The model's answer says that the change is not verified: read from the session's branch.
+  const branch = [answered("Changed.")]
+  const pi = await host("pi", session("pi"), { branch })
+  await pi.emit("tool_result", edited(modelRel, "a", "b"))
+  check("pi: a change not built is sent back", (await settle(pi)) !== undefined)
+  branch.push(answered("No JDK here.\n\n**Not verified:** nothing was built."), { type: "custom", customType: "other" })
+  check("pi: an answer that says Not verified is let through", (await settle(pi)) === undefined)
 }
 {
   // A successful build ends the change: the whole output is in structuredContent.
@@ -305,7 +323,13 @@ gitReady = gitReady && git("add", "-A").status === 0 && git("commit", "-q", "-m"
   r = await omp.emit("session_stop", { session_id: s, stop_hook_active: false, turn_id: 3, messages: [] })
   check("omp: session_stop with the model not built continues", r && r.continue === true && /^\[ElastiCORE agent kit\] .*no successful Gradle build/.test(r.additionalContext), show(r))
   r = await omp.emit("session_stop", { session_id: s, stop_hook_active: true, turn_id: 4, messages: [] })
-  check("omp: no continuation while stop_hook_active", r === undefined, show(r))
+  check("omp: and again, stop_hook_active or not", r && r.continue === true && /no successful Gradle build/.test(r.additionalContext), show(r))
+  for (const stopReason of ["error", "aborted"]) {
+    r = await omp.emit("session_stop", { session_id: s, stop_hook_active: true, turn_id: 4, messages: [], last_assistant_message: { role: "assistant", content: [], stopReason } })
+    check("omp: a run that ended with " + stopReason + " is not sent back", r === undefined, show(r))
+  }
+  r = await omp.emit("session_stop", { session_id: s, stop_hook_active: true, turn_id: 5, messages: [], last_assistant_message: { role: "assistant", content: [{ type: "text", text: "Not verified: the build needs a JDK." }] } })
+  check("omp: an answer that says Not verified is let through", r === undefined, show(r))
 }
 {
   // A task subagent's DSL edit counts for the main session, as in Claude Code.

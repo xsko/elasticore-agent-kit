@@ -157,7 +157,38 @@ check("once per change", out === "Edit applied successfully.", out)
 let sent = await idle(plugin, s)
 check("idle with the change not compiled prompts the session", sent.length === 1 && sent[0].path.id === s && /Run \.\/gradlew compileJava/.test(sent[0].body.parts[0].text), JSON.stringify(sent))
 sent = await idle(plugin, s)
-check("once", sent.length === 0, JSON.stringify(sent))
+check("and again while it is not compiled", sent.length === 1 && /Run \.\/gradlew compileJava/.test(sent[0].body.parts[0].text), JSON.stringify(sent))
+sent = await idle(plugin, s)
+check("the third time is the last, and asks for the answer to say so", sent.length === 1 && /the last of 3 reminders/.test(sent[0].body.parts[0].text) && /"Not verified:"/.test(sent[0].body.parts[0].text), JSON.stringify(sent))
+sent = await idle(plugin, s)
+check("then it stays idle", sent.length === 0, JSON.stringify(sent))
+
+// A run the user interrupted, or that ended in an error: opencode 1.x sends session.error,
+// then session.idle - twice, seen in its 1.19.4 source. It is not sent back until it runs again.
+s = session()
+await after(plugin, s, "edit", { filePath: model, oldString: "a", newString: "b" }, "Edit applied successfully.")
+await plugin.event({ event: { type: "session.error", properties: { sessionID: s, error: { name: "MessageAbortedError", data: { message: "Aborted" } } } } })
+check("an interrupted session is not prompted", (await idle(plugin, s)).length === 0 && (await idle(plugin, s)).length === 0)
+await plugin.event({ event: { type: "session.status", properties: { sessionID: s, status: { type: "busy" } } } })
+check("until it has run again", (await idle(plugin, s)).length === 1)
+await plugin.event({ event: { type: "permission.replied", properties: { sessionID: s, requestID: "per_1", reply: "once" } } })
+check("a permission given changes nothing", (await idle(plugin, s)).length === 1)
+await plugin.event({ event: { type: "permission.replied", properties: { sessionID: s, requestID: "per_2", reply: "reject" } } })
+check("one refused ends the run, which is not prompted", (await idle(plugin, s)).length === 0)
+s = session()
+await after(plugin, s, "edit", { filePath: model, oldString: "a", newString: "b" }, "Edit applied successfully.")
+await plugin.event({ event: { type: "question.rejected", properties: { sessionID: s, requestID: "que_1" } } })
+check("nor is one that ended with a question dismissed", (await idle(plugin, s)).length === 0)
+
+// An edit and a try to finish, again and again: the plugin tells the hook script that the
+// session goes on because of it, so the reminders have an end.
+s = session()
+const tries = []
+for (let i = 0; i < 5; i++) {
+  await after(plugin, s, "edit", { filePath: model, oldString: "a", newString: "b" }, "Edit applied successfully.")
+  tries.push((await idle(plugin, s)).length)
+}
+check("an edit before every idle: three reminders, then none; the next edit is a new change", tries.join() === "1,1,1,0,1", tries.join())
 
 out = await after(plugin, s, "edit", { filePath: own, oldString: "{}", newString: "{ }" }, "Edit applied successfully.")
 check("an edit of a hand-written file gets no note", out === "Edit applied successfully.", out)
@@ -380,11 +411,21 @@ async function after2(sessionID, tool, input, result) {
 const edited = (file) => ({ output: "Edited " + file + " (1 replacement)", content: [{ type: "text", text: "Edited " + file + " (1 replacement)" }], metadata: { files: [] } })
 const shelled = (text, exit, outputPath) => ({ output: { exitCode: exit, wallTimeSeconds: 1, output: text, ...(outputPath ? { outputPath } : {}) }, content: [{ type: "text", text }], metadata: { status: "completed", truncated: !!outputPath, exit } })
 const shown = (result) => result.content.map((c) => c.text).join("\n")
-async function idle2(sessionID) {
+async function idle2(sessionID, background = []) {
   const count = synthetic.length
-  await v2.hooks["experimental.idle"]({ sessionID, background: [] })
+  await v2.hooks["experimental.idle"]({ sessionID, background })
   return synthetic.slice(count)
 }
+
+// Reminded twice, then interrupted, which 2.x says to no hook: the next prompt is a new turn.
+s = session()
+const edit2 = () => after2(s, "edit", { path: model }, edited(model))
+await edit2()
+const turns = [(await idle2(s)).length, (await idle2(s)).length]
+await v2.hooks.prompt({ sessionID: s, messageID: "msg_2", prompt: { text: "go on" }, delivery: "steer" })
+await edit2()
+for (let i = 0; i < 4; i++) turns.push((await idle2(s)).length)
+check("2.x: a change after a new prompt has its own three reminders", turns.join() === "1,1,1,1,1,0", turns.join())
 
 s = session()
 e = await before2(s, "edit", { path: "src/main/java/com/acme/shop/ProductDTO.java", oldString: "ProductDTO {", newString: "ProductDTO { int x;" })
@@ -418,10 +459,19 @@ check("2.x: a DSL edit gets the note in the content", shown(res).includes(NOTE +
 check("and in the output", typeof res.output === "string" && res.output.startsWith("Edited entity.yml (1 replacement)\n\n" + NOTE + "You changed the ElastiCORE model"), res.output)
 res = await after2(s, "edit", { path: model, oldString: "string(200)!", newString: "string(100)!" }, edited("entity.yml"))
 check("2.x: once per change", shown(res) === "Edited entity.yml (1 replacement)", shown(res))
-sent = await idle2(s)
+sent = [
+  ...(await idle2(s, [{ kind: "shell", sessionID: s, shellID: "sh_1", command: "./gradlew compileJava" }])),
+  ...(await idle2(s, [{ kind: "subagent", sessionID: s, childSessionID: "ses_2", agent: "elasticore-modeler", description: "x" }])),
+]
+check("2.x: a session that waits for its own build or subagent is left alone", sent.length === 0, JSON.stringify(sent))
+sent = await idle2(s, [{ kind: "subagent", sessionID: "ses_other", childSessionID: "ses_3", agent: "general", description: "x" }])
 check("2.x: idle with the change not compiled admits a synthetic message", sent.length === 1 && sent[0].sessionID === s && sent[0].text.startsWith(NOTE) && /Run \.\/gradlew compileJava/.test(sent[0].text), JSON.stringify(sent))
 sent = await idle2(s)
-check("2.x: once", sent.length === 0, JSON.stringify(sent))
+check("2.x: and again while it is not compiled", sent.length === 1 && /Run \.\/gradlew compileJava/.test(sent[0].text), JSON.stringify(sent))
+sent = await idle2(s)
+check("2.x: the third time is the last", sent.length === 1 && /the last of 3 reminders/.test(sent[0].text), JSON.stringify(sent))
+sent = await idle2(s)
+check("2.x: then it goes idle", sent.length === 0, JSON.stringify(sent))
 
 s = session()
 res = await after2(s, "patch", { patchText: "*** Begin Patch\n*** Add File: src/main/resources/blueprint/shop/model/order.yml\n+entity: {}\n*** End Patch" }, { output: { files: [] }, content: [{ type: "text", text: "Success." }] })
@@ -525,7 +575,7 @@ check("2.x: and adds no note", shown(res) === "Edited entity.yml (1 replacement)
 check("2.x: and sends nothing", (await idle2(s)).length === 0)
 process.env.ELASTICORE_KIT_HOOK = hook
 
-check("2.x: the cleanup setup() returns disposes its hooks", typeof v2.cleanup === "function" && (await v2.cleanup(), v2.disposed() === 3), v2.disposed())
+check("2.x: the cleanup setup() returns disposes its hooks", typeof v2.cleanup === "function" && (await v2.cleanup(), v2.disposed() === Object.keys(v2.hooks).length), v2.disposed())
 
 // opencode 1.19 calls setup() too, with a context without tool hooks: nothing is registered there.
 threw = null
