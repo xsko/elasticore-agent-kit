@@ -3,7 +3,8 @@
 // Runs the kit's hook script - the one its Claude Code plugin uses - with the
 // JSON Claude Code would send, and maps the answers back: a refusal becomes a
 // tool error, a note is added to the tool's output, and a DSL change that no
-// build has compiled sends the session back once when it goes idle.
+// build has compiled sends the session back when it goes idle, until one has -
+// three times at most; the hook script counts.
 //
 // One file for both plugin APIs:
 //   opencode 1.x  the default export's server(), the same function as the
@@ -198,11 +199,20 @@ function savedPath(text) {
   return all.length ? all[all.length - 1][1].trim() : null
 }
 
-// When the session is about to go idle: what to send it back with, or "".
-function stopNote(sessionID) {
+// The sessions that go on because of this plugin: Claude Code's stop_hook_active.
+const continuing = new Set()
+
+// When the session is about to go idle: what to send it back with, or "". background is
+// what 2.x says still runs for it; the hook script does not hold a session that waits for
+// a build or a subagent of its own.
+function stopNote(sessionID, background) {
   try {
-    const answer = run("stop", { session_id: sessionID, hook_event_name: "Stop", stop_hook_active: false })
-    return (answer && answer.additionalContext) || ""
+    const tasks = (Array.isArray(background) ? background : []).filter((w) => w && w.sessionID === sessionID).map((w) => ({ type: w.kind, command: w.command }))
+    const answer = run("stop", { session_id: sessionID, hook_event_name: "Stop", stop_hook_active: continuing.has(sessionID), background_tasks: tasks })
+    const text = (answer && answer.additionalContext) || ""
+    if (text) continuing.add(sessionID)
+    else continuing.delete(sessionID)
+    return text
   } catch {
     return ""
   }
@@ -218,9 +228,15 @@ function note(output, text) {
 
 export const ElastiCore = async ({ client, directory }) => {
   const base = directory || process.cwd()
+  // Sessions whose run the user interrupted or ended by refusing a permission or
+  // dismissing a question, or that ended in an error, until they run again. opencode 1.x
+  // sends session.idle then too; such a session is not sent back - Claude Code sends no
+  // Stop then either.
+  const halted = new Set()
 
   return {
     "tool.execute.before": async (input, output) => {
+      halted.delete(input.sessionID)
       let refusal = null
       try {
         refusal = refusalFor(input.tool, input.sessionID, output.args || {}, base, input.callID)
@@ -248,9 +264,15 @@ export const ElastiCore = async ({ client, directory }) => {
     // and goes on; `opencode run` has ended by the time it goes idle.
     event: async ({ event }) => {
       try {
-        if (!event || event.type !== "session.idle") return
-        const id = event.properties && event.properties.sessionID
+        const id = event && event.properties && event.properties.sessionID
         if (!id) return
+        if (event.type === "session.error" || event.type === "question.rejected" || (event.type === "permission.replied" && event.properties.reply === "reject")) {
+          halted.add(id)
+          continuing.delete(id)
+        }
+        const status = event.type === "session.status" && event.properties.status
+        if (status && status.type === "busy") halted.delete(id)
+        if (event.type !== "session.idle" || halted.has(id)) return
         const text = stopNote(id)
         if (!text) return
         await client.session.prompt({ path: { id }, body: { parts: [{ type: "text", text: TAG + text }] } })
@@ -338,6 +360,12 @@ async function setup(ctx) {
     } catch {}
   })
 
+  // A prompt of the user's - the message admitted below is none - starts a new turn. An
+  // interrupted run has no experimental.idle that would have said so.
+  await register(ctx.session, "prompt", (event) => {
+    if (event) continuing.delete(event.sessionID)
+  })
+
   // Just before a session goes idle. A message admitted here runs instead of the
   // session going idle - in `opencode run` too.
   if (ctx.session && typeof ctx.session.synthetic === "function") {
@@ -345,7 +373,7 @@ async function setup(ctx) {
       try {
         const id = event && event.sessionID
         if (!id) return
-        const text = stopNote(id)
+        const text = stopNote(id, event.background)
         if (!text) return
         await ctx.session.synthetic({ sessionID: id, text: TAG + text, description: "ElastiCORE agent kit" })
       } catch {}

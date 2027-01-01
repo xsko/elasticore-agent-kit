@@ -4,7 +4,8 @@
 // Runs the kit's hook script - the one its Claude Code plugin uses - with the
 // JSON Claude Code would send, and maps the answers back: a refusal blocks the
 // tool call, a note reaches the model after the tool's result, and a DSL change
-// that no build has compiled sends the run back once before it ends.
+// that no build has compiled sends the run back before it ends, until one has -
+// three times at most; the hook script counts.
 //
 // One file for both hosts, Node built-ins only: pi loads it with jiti, omp with
 // bun. It finds the hook script next to itself (pi/install.sh copies both into
@@ -124,7 +125,10 @@ function run(event, payload, ctx) {
     const line = stdout.split("\n").pop()
     if (!line) return null
     try {
-      return JSON.parse(line).hookSpecificOutput || null
+      const answer = JSON.parse(line)
+      // A word to the user, beside what the model is told.
+      if (typeof answer.systemMessage === "string" && ctx && ctx.ui && typeof ctx.ui.notify === "function") ctx.ui.notify(TAG + answer.systemMessage, "warning")
+      return answer.hookSpecificOutput || null
     } catch {
       warn(ctx, "The hook script answered something that is not JSON running " + event + " with " + BASH + ".")
       return null
@@ -288,6 +292,16 @@ function textOf(content) {
   return content.filter((c) => c && c.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n")
 }
 
+// The text of pi's last answer in the session, which Claude Code sends with its Stop.
+function lastAnswer(ctx) {
+  try {
+    const last = ctx.sessionManager.getBranch().findLast((e) => e && e.type === "message" && e.message && e.message.role === "assistant")
+    return last ? textOf(last.message.content) : ""
+  } catch {
+    return ""
+  }
+}
+
 function isFile(path) {
   try {
     return statSync(path).isFile()
@@ -308,7 +322,7 @@ export default function elasticore(pi) {
   // ExtensionAPI has arktype (its own schema library), zod and logger; pi's none.
   const omp = !!(pi && (pi.arktype || (pi.zod && pi.logger)))
   // Claude Code's stop_hook_active on pi: set while the run is the continuation
-  // this extension asked for, so the hook never sends it back twice in a row.
+  // this extension asked for. The hook script itself bounds how often it sends back.
   const continuing = new Set()
   // omp's ast_edit previews a rewrite, and the resolve command applies the newest
   // pending preview (reject discards it): per session, the pending ast_edit
@@ -482,14 +496,14 @@ export default function elasticore(pi) {
   })
 
   if (!omp) {
-    // pi: the last boundary before the run settles; one continuation at most. A run
+    // pi: the last boundary before the run settles. A run
     // that ended in an error or was aborted is not sent back - Claude Code sends no
     // Stop then either.
     pi.on("agent_before_settle", async (event, ctx) => {
       try {
         if (event && typeof event.outcome === "string" && event.outcome !== "completed") return undefined
         const session = sid(ctx)
-        const answer = run("stop", { session_id: session, cwd: cwdOf(ctx), hook_event_name: "Stop", stop_hook_active: continuing.has(session) }, ctx)
+        const answer = run("stop", { session_id: session, cwd: cwdOf(ctx), hook_event_name: "Stop", stop_hook_active: continuing.has(session), last_assistant_message: lastAnswer(ctx) }, ctx)
         if (!answer || !answer.additionalContext) {
           continuing.delete(session)
           return undefined
@@ -506,7 +520,10 @@ export default function elasticore(pi) {
     pi.on("session_stop", async (event, ctx) => {
       try {
         const session = sid(ctx, event && event.session_id)
-        const answer = run("stop", { session_id: session, cwd: cwdOf(ctx), hook_event_name: "Stop", stop_hook_active: !!(event && event.stop_hook_active) }, ctx)
+        const last = event && event.last_assistant_message
+        // A run that failed or was aborted is not sent back, as on pi.
+        if (last && (last.stopReason === "error" || last.stopReason === "aborted")) return undefined
+        const answer = run("stop", { session_id: session, cwd: cwdOf(ctx), hook_event_name: "Stop", stop_hook_active: !!(event && event.stop_hook_active), last_assistant_message: last ? textOf(last.content) : "" }, ctx)
         if (!answer || !answer.additionalContext) return undefined
         return { continue: true, additionalContext: TAG + answer.additionalContext }
       } catch {

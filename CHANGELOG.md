@@ -4,6 +4,29 @@ The plugin's `version` in `plugins/elasticore/.claude-plugin/plugin.json` pins w
 raise it with every release, or `claude plugin update` finds nothing new. Each version's section
 here becomes the notes of its GitHub release when its tag is pushed ([RELEASING.md](RELEASING.md)).
 
+## Unreleased
+
+- **An agent that tries again without a build is sent back again**
+  ([#33](https://github.com/xsko/elasticore-agent-kit/issues/33)). The Stop hook asked for the missing build once
+  and then forgot the change, so an agent that finished a second time was let through and could report the work as
+  done. Now the change stays open until a build has compiled it - and the TypeScript client is regenerated and the
+  screens are type-checked, where there are any - and the agent is sent back at each Stop, three times at most,
+  whatever it edits, builds or waits for in between. A DSL edit in a later turn is a new change.
+  - An agent that cannot build, or was asked not to, says so in its answer in a line that starts `Not verified:`,
+    with what was not done and why. After the first reminder that line lets it finish (not in opencode, whose
+    plugin does not read the answer: there the reminders run to three).
+  - After the third reminder the agent is let through, and in Claude Code, Codex, pi and omp you are told that the
+    change is not verified.
+  - While a build or a subagent the agent started still runs in the background, it is left to wait (Claude Code and
+    opencode 2.x, which say what runs).
+- **A run that was stopped is not sent back.** opencode 1.x reports a session idle also when you interrupt it, when
+  you refuse a permission or dismiss a question, or when it ends in an error, and omp asks its stop hook after an
+  error too: the kit prompted the agent again then.
+- **Tests:** the hook tests stop two, three and four times without a build, with failed builds in between, with a
+  build in between, with an edit and a build before every Stop, with `Not verified:` in the answer, with work in
+  the background, and with a count that cannot be kept; the opencode, pi and omp tests do the same through their
+  events.
+
 ## 1.6.0
 
 Follows ElastiCORE 3.1.0-rc6; 3.0.261119 and later still work. What you get: models the agent writes from the

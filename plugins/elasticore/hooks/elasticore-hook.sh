@@ -11,7 +11,8 @@
 #   post-bash  PostToolUse(Failure) Bash|PowerShell      after a Gradle run, pass on what the generator said;
 #                                                        note a type check of screens on the generated client
 #   stop       Stop                                      do not finish while a DSL change has not been compiled
-#                                                        (nor its TypeScript client regenerated and type-checked)
+#                                                        (nor its TypeScript client regenerated and type-checked):
+#                                                        sent back until it is, three times at most
 #
 # The same events from Codex CLI (second argument "codex"): an edit is apply_patch,
 # checked file by file; a Stop is answered with decision "block". In a checkout of
@@ -625,6 +626,10 @@ forces() {
 #                          those projects
 #   ts-screens-<session>   ... and screens type-checked against it have not been
 #                          checked since the client was; it lists their folders
+#   stop-held-<session>    how often a Stop sent the agent back for them, a line "edited" when the DSL
+#                          changed after that and a line "waited" when a Stop let it wait for its
+#                          background work; the four notes above stay until their step is done, this
+#                          one bounds the reminders
 #   legacy-noted-<session> the 2.x-generator warning was given
 #   merged-noted-<session> what an edit of a merged generated file means was said
 #   refused-<session>      the names of the files whose edit was refused
@@ -635,7 +640,7 @@ forces() {
 #   push-noted-<session>   what a push still lacked, once said
 #   post-noted-<session>   a post to xsko/ElastiCORE was stopped once to ask the user
 # The notes that only say something was said once are removed at a Stop when older
-# than two days.
+# than two days; those of a change that was never built, when older than thirty.
 # The folder alone, without a process: what a cheap early exit can look into.
 state_folder() {
     base="${CLAUDE_PLUGIN_DATA:-${TMPDIR:-/tmp}/elasticore-agent-kit-${UID:-$(id -u 2>/dev/null || echo user)}}"
@@ -648,6 +653,7 @@ state() {
     warned="$state_dir/dsl-warned-${session:-default}"
     ts_client="$state_dir/ts-client-${session:-default}"
     ts_screens="$state_dir/ts-screens-${session:-default}"
+    held="$state_dir/stop-held-${session:-default}"
     legacy="$state_dir/legacy-noted-${session:-default}"
     merged_noted="$state_dir/merged-noted-${session:-default}"
     refused="$state_dir/refused-${session:-default}"
@@ -950,6 +956,68 @@ stop_answer() {
     fi
 }
 
+# How often a Stop sends the agent back before it is let through. Never without an end:
+# an agent that cannot build has to be able to finish and say so.
+REMINDERS=3
+
+# Keeps how often the agent was sent back. Fails when that cannot be kept - then it is let
+# through, or it would be sent back for ever.
+hold() {
+    { printf '%s\n' "$1" > "$held"; } 2>/dev/null
+}
+
+# How often it was sent back since it first wanted to finish. What it does in between - a
+# DSL edit, a build that leaves a warning, one step of several - does not start the count
+# again, or an agent that tries to mend what the DSL cannot would never get out. Nor does
+# background work that wakes it, which comes with stop_hook_active false. A DSL edit is a
+# new change after the agent was let through, and in a later turn, one no Stop hook keeps
+# going.
+times_held() {
+    times=0
+    if [ -f "$held" ]; then
+        read -r times < "$held"
+        case "$times" in '' | *[!0-9]*) times=0 ;; esac
+        if grep -q '^edited' "$held"; then
+            if [ "$times" -gt "$REMINDERS" ]; then
+                times=0
+            elif ! json_true stop_hook_active && ! grep -q '^waited' "$held"; then
+                times=0
+            fi
+        fi
+    fi
+    printf '%s' "$times"
+}
+
+# Whether the agent does not finish but waits: a subagent or a build of its own still runs
+# in the background and wakes it when it is done, and the Stop after that is the one to
+# check. Of a shell only a command that is a build and nothing else counts: one that also
+# starts an application (bootRun, java -jar, npm run dev) or builds continuously never ends.
+waits_for_work() {
+    case "$input" in *'"background_tasks"'*) ;; *) return 1 ;; esac
+    printf '%s' "$input" | grep -Eq '"type"[[:space:]]*:[[:space:]]*"subagent"' && return 0
+    printf '%s\n' "$input" | grep -Eo '"command"[[:space:]]*:[[:space:]]*"(\\.|[^"\\])*"' \
+        | sed -E -e 's/^"command"[[:space:]]*:[[:space:]]*"//' -e 's/"$//' | while IFS= read -r c; do
+            runs_gradle "$c" "$GENERATING" || continue
+            gradle_commands "$c" | grep -Eq '(^|[[:space:]:])([A-Za-z0-9]*[rR]un|-t|--continuous)([[:space:]]|$)' && continue
+            # What is beside the build: a folder, its output kept or cut short (2>&1 leaves a "1").
+            commands "$c" | grep -Ev "$GRADLE"'([[:space:]]|$)' \
+                | grep -Evq '^(>|tail([[:space:]]+-[0-9nc].*)?$|([0-9]+|cd|echo|printf|export|set|sleep|true|exit|cat|head|tee|grep)([[:space:]]|$))' || { echo yes; break; }
+        done | grep -q yes
+}
+
+# Whether the agent's last answer says, in a line of its own, that the change is not
+# verified: "Not verified: <what and why>", after a list mark, a number, bold marks or a sign.
+# Claude Code and Codex send the answer with the Stop, and so do the adapters that
+# can read it; without it the reminders run to their number.
+says_not_verified() {
+    json_string last_assistant_message | grep -Eqi '(^|\\n)[^A-Za-z]{0,16}not verified[*_`]*:'
+}
+
+# A word to the user beside the agent's answer; the agent is not sent back.
+tell_user() {
+    printf '{"systemMessage":"%s"}\n' "$(json_text "$1")"
+}
+
 # --- contributor mode: a checkout of ElastiCORE itself ------------------------------
 # There the samples and templates are generated and edited on purpose, so the
 # guards of a user project stay off; the rules of the checkout's CONTRIBUTING.md
@@ -1188,7 +1256,14 @@ note_for() {
         text=""
         # What the last build left is about the model before this change.
         rm -f -- "$warned"
-        if [ ! -f "$marker" ]; then
+        # Said for a change's first edit, and for the first one after a Stop sent the agent back.
+        fresh=0
+        [ -f "$marker" ] || fresh=1
+        if [ -f "$held" ] && ! grep -q '^edited' "$held"; then
+            fresh=1
+            note_line "$held" edited
+        fi
+        if [ "$fresh" = 1 ]; then
             text="You changed the ElastiCORE model. Before you finish, run ./gradlew compileJava - it generates first, unless the build sets generateBeforeCompile = false; then run elcore3 or elcore before it - and fix every DSL validation warning and compile error, in the DSL. Read the generator's SKIP(...) lines too. "
         fi
         note_line "$marker" "$project"
@@ -1567,23 +1642,35 @@ $from_file"
     ;;
 
 stop)
-    json_true stop_hook_active && exit 0
     state
-    # The once-said notes of sessions two days old and older; only files of these names.
+    # The once-said notes of sessions two days old and older, and the notes of a change
+    # nobody built for thirty days - not this session's, which may have been taken up again;
+    # only files of these names.
     if [ -d "$state_dir" ] && any_note ''; then
-        find "$state_dir" -maxdepth 1 -type f \( -name 'refused-*' -o -name 'issue-noted-*' -o -name 'guides-*' \
-            -o -name 'gates-*' -o -name 'push-noted-*' -o -name 'post-noted-*' \) -mtime +1 -exec rm -f -- {} + 2>/dev/null
+        find "$state_dir" -maxdepth 1 -type f \( \( \( -name 'refused-*' -o -name 'issue-noted-*' -o -name 'guides-*' \
+            -o -name 'gates-*' -o -name 'push-noted-*' -o -name 'post-noted-*' \) -mtime +1 \) \
+            -o \( \( -name 'dsl-changed-*' -o -name 'dsl-warned-*' -o -name 'ts-client-*' -o -name 'ts-screens-*' \
+            -o -name 'stop-held-*' \) ! -name "*-${session:-default}" -mtime +30 \) \) -exec rm -f -- {} + 2>/dev/null
     fi
     # An ElastiCORE checkout: a guide changed in one language only. Said once.
-    alone="$(guides_alone)"
+    alone=""
+    json_true stop_hook_active || alone="$(guides_alone)"
     if [ -n "$alone" ]; then
         rm -f -- "$guides"
         list="$(printf '%s\n' "$alone" | awk -F '\t' 'NR > 1 { printf "; " } { printf "%s without %s", $1, $2 }')"
         stop_answer "In this session a guide under elasticore-guide/ changed in one language only: $list. Each guide is written twice, in English and in Korean under ko/ - change both, at the same lines (GuideTranslationTest fails when their line counts, headings or code blocks differ, and cannot see a value changed in one language only). If the user asked for one language only, say so in your answer instead."
         exit 0
     fi
-    [ -f "$marker" ] || [ -f "$ts_client" ] || [ -f "$ts_screens" ] || exit 0
+    # Nothing is missing: the next change starts its own count.
+    [ -f "$marker" ] || [ -f "$ts_client" ] || [ -f "$ts_screens" ] || { [ ! -f "$held" ] || rm -f -- "$held"; exit 0; }
+    if waits_for_work; then
+        [ ! -f "$held" ] || note_line "$held" waited
+        exit 0
+    fi
+    # An agent sent back that tries again is sent back again, whatever stop_hook_active says.
+    # $missing is what is missing for the user, in a few words.
     text=""
+    missing=""
     if [ ! -f "$marker" ]; then
         :
     elif [ -f "$warned" ]; then
@@ -1591,10 +1678,14 @@ stop)
         left="$(unaccepted "$(cat -- "$warned" 2>/dev/null)")"
         if [ -n "$left" ]; then
             n="$(lines_in "$left")"
-            text="The ElastiCORE model changed in this session and the last Gradle build generated and compiled it: built; $n DSL warning(s) left: $(some_warnings "$left"). Building again changes nothing - fix each warning in the DSL, then build. A warning the DSL cannot fix - an ElastiCORE defect, with an issue - can be accepted instead, with the user's agreement: add its text, or a part of it, as a line of .elasticore/accepted-warnings.txt in the project, with a # comment naming the issue it waits for (the elasticore skill's references/run-and-check.md). Otherwise tell the user in your answer which warnings are left and why."
+            text="The ElastiCORE model changed in this session and the last Gradle build generated and compiled it: built; $n DSL warning(s) left: $(some_warnings "$left"). Building again changes nothing - fix each warning in the DSL, then build. A warning the DSL cannot fix - an ElastiCORE defect, with an issue - can be accepted instead, with the user's agreement: add its text, or a part of it, as a line of .elasticore/accepted-warnings.txt in the project, with a # comment naming the issue it waits for (the elasticore skill's references/run-and-check.md)."
+            missing="$n DSL warning(s) left"
+        else
+            rm -f -- "$marker" "$warned"
         fi
     else
-        text="The ElastiCORE model changed in this session and no successful Gradle build has generated and compiled it since - a build that failed, ran in the background, only generated, or whose output was cut short or filtered does not count. Run ./gradlew compileJava - it generates first - and fix every DSL validation warning and compile error before you finish. If the user asked you not to build, say so in your answer instead."
+        text="The ElastiCORE model changed in this session and no successful Gradle build has generated and compiled it since - a build that failed, ran in the background, only generated, or whose output was cut short or filtered does not count. Run ./gradlew compileJava - it generates first - and fix every DSL validation warning and compile error before you finish."
+        missing="no successful build has generated and compiled it"
     fi
     # A project with a TypeScript client: each step the change still needs, by name.
     screens=""
@@ -1603,13 +1694,35 @@ stop)
         [ -n "$text" ] && text="$text "
         text="${text}The TypeScript client was not regenerated since the ElastiCORE model changed: src/main/ts still has the client of the model before. Run ./gradlew elcore3ts - or a build, when the elasticore { } block sets typescriptClient = true."
         [ -n "$screens" ] && text="$text Then the screens were not type-checked against it either: run npm run check (or npx tsc --noEmit) in $screens and fix what the change broke."
+        missing="${missing:+$missing, }the TypeScript client was not regenerated"
     elif [ -n "$screens" ]; then
         [ -n "$text" ] && text="$text "
         text="${text}The screens were not type-checked since the TypeScript client was regenerated from the changed model: run npm run check (or npx tsc --noEmit) in $screens and fix what the change broke before you finish."
+        missing="${missing:+$missing, }the screens were not type-checked against the new TypeScript client"
     fi
-    # Remind once per DSL change; the next DSL edit sets the notes again.
-    rm -f -- "$marker" "$warned" "$ts_client" "$ts_screens"
-    [ -n "$text" ] && stop_answer "$text"
+    [ -n "$text" ] || { [ ! -f "$held" ] || rm -f -- "$held"; exit 0; }
+
+    asked="$(times_held)"
+    # Let through before: quiet until the model changes in a later turn.
+    [ "$asked" -le "$REMINDERS" ] || exit 0
+    # Asked, and the answer tells the user that the change is not verified.
+    if [ "$asked" -gt 0 ] && says_not_verified; then
+        hold $((REMINDERS + 1))
+        exit 0
+    fi
+    if [ "$asked" -ge "$REMINDERS" ]; then
+        hold $((REMINDERS + 1))
+        tell_user "The ElastiCORE model changed in this session and is not verified: $missing. The agent was asked $REMINDERS times and finished without it."
+        exit 0
+    fi
+    asked=$((asked + 1))
+    hold "$asked" || exit 0
+    if [ "$asked" -lt "$REMINDERS" ]; then
+        text="$text If that cannot be done here, or the user asked you not to, say so in your answer instead, in a line that starts \"Not verified:\" - what was not done, and why."
+    else
+        text="$text This is the last of $REMINDERS reminders. If it is still not done when you finish, do not report the change as done: say in your answer, in a line that starts \"Not verified:\", what was not done, and why."
+    fi
+    stop_answer "$text"
     exit 0
     ;;
 

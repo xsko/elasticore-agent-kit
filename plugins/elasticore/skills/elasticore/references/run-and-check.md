@@ -126,7 +126,7 @@ Coverage.product is left out: ProductDTO is read under   # xsko/ElastiCORE#321
   generated and compiled the change, and a warning no line accepts still keeps the change open, as
   before. When the last build compiled the change and warnings are left, the reminder at the end
   says so (`built; N DSL warning(s) left: ...`): building again does not help - fix them, accept one
-  as above, or tell the user which are left.
+  as above, or tell the user which are left, in a line of your answer that starts `Not verified:`.
 - ElastiCORE does not read the file: the build still prints every warning, and `elcoreValidate
   -Pstrict` still fails on one. Delete a line when the ElastiCORE that fixes its issue is in use.
 

@@ -77,7 +77,7 @@ hook script, plugin and skills in `.opencode/`.
 |---|---|
 | Skill `elasticore` | The same skill as in Claude Code: which generator the build runs, whose a file is, where a change belongs, the loop, what to ask first. |
 | Skills `report-issue`, `contribute` | As in Claude Code: draft a reproducible ElastiCORE issue (posted only on your yes); plan work on ElastiCORE itself in a checkout of it, where the plugin's contributor checks replace the user-project ones. |
-| Plugin `elasticore.js` | Refuses an edit to a generated file and a Gradle run with `-Pforce`; after a DSL edit or a build, adds a note to the tool's output; when the session goes idle with a DSL change no build has compiled, sends it back once. |
+| Plugin `elasticore.js` | Refuses an edit to a generated file and a Gradle run with `-Pforce`; after a DSL edit or a build, adds a note to the tool's output; when the session goes idle with a DSL change no build has compiled, sends it back until one has, three times at most. |
 | Agent `elasticore-modeler` | Turns a requirement into a DSL change that generates and compiles, and reports it in business terms. Call it with `@elasticore-modeler`. |
 | Agent `elasticore-reviewer` | Reviews a change; it cannot edit files. |
 | `/elasticore-generate [task]` | Regenerates and compiles (default `compileJava`), then explains every warning, skipped file and error. |
@@ -131,10 +131,16 @@ On Windows, two things stop a session that have nothing to do with the kit, seen
 
 The reminder when the session goes idle with a DSL change no build has compiled: on 2.x the plugin
 admits it as a message just before the session would go idle, and the session goes on with it -
-in `opencode run` too, seen on 2.4.1, where the agent then ran the build; it came once.
+in `opencode run` too, seen on 2.4.1, where the agent then ran the build. It comes again while no build
+has compiled the change, three times at most; the last one asks the agent to say in its answer, in a
+line that starts `Not verified:`, what was not done and why. The plugin does not read the answer, so
+an agent that says so at once is still reminded three times.
 On 1.x it does not work everywhere: the plugin sends it as a new message to the session, and
 `opencode run` has finished by then and does not go on. In the TUI or `opencode serve` the session
-should take it up - that has not been checked.
+should take it up - that has not been checked. A session you interrupted, one that ended in an
+error, or one that stopped because you refused a permission or dismissed a question is not sent
+back: 1.x reports it idle too, and the plugin tells it by the `session.error`, `permission.replied`
+or `question.rejected` before it.
 
 As in Claude Code, a change made another way - a script run through bash - is not stopped. To let
 the agent edit generated files or use `-Pforce` anyway, start opencode with
